@@ -1,0 +1,94 @@
+services:
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: jaeger
+    ports:
+      - "16686:16686" # Jaeger UI
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    networks:
+      - tracing-net
+      - external-shared-net
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: cmd/api-gateway/Dockerfile
+    container_name: api-gateway
+    ports:
+      - "8090:8080"
+    environment:
+      - ENVIRONMENT=production
+      - OTLP_ENDPOINT=jaeger:4317
+      - USER_SERVICE_URL=http://user-services:8081
+    networks:
+      - tracing-net
+    depends_on:
+      - jaeger
+      - user-services
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://localhost:8080/health/live",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  user-services:
+    build:
+      context: .
+      dockerfile: cmd/user-service/Dockerfile
+    container_name: user-services
+    ports:
+      - "8091:8081"
+    environment:
+      - ENVIRONMENT=production
+      - OTLP_ENDPOINT=jaeger:4317
+      - EMAIL_SERVICE_ADDR=email-service:8082
+    networks:
+      - tracing-net
+    depends_on:
+      - jaeger
+      - email-service
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://localhost:8081/health/live",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  email-service:
+    build:
+      context: .
+      dockerfile: cmd/email-service/Dockerfile
+    container_name: email-service
+    ports:
+      - "8092:8082"
+    environment:
+      - ENVIRONMENT=production
+      - OTLP_ENDPOINT=jaeger:4317
+    networks:
+      - tracing-net
+    depends_on:
+      - jaeger
+
+networks:
+  tracing-net:
+    driver: bridge
+  external-shared-net:
+    external: true
